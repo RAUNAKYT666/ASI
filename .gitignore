@@ -1,0 +1,31 @@
+
+# Gradle
+.gradle/
+build/
+**/build/
+
+# Android
+local.properties
+*.iml
+.idea/
+captures/
+
+# Native build
+.cxx/
+.externalNativeBuild/
+*.so
+*.o
+*.a
+
+# Generated packages
+*.apk
+*.aab
+
+# Operating system
+.DS_Store
+Thumbs.db
+
+# Secrets
+.env
+*.jks
+*.keystore
