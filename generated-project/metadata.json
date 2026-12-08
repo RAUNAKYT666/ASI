@@ -1,0 +1,8 @@
+{
+  "name": "ASI Manager",
+  "description": "Android Subsystem for iOS (ASI) v0.1.0 — Local-first IPA inspector, Mach-O analyzer, compatibility reporter, and native runtime readiness console.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
