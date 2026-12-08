@@ -74,6 +74,7 @@ fun AppReportDetailScreen(
     record: AnalyzedAppRecord?,
     onBack: () -> Unit,
     onDelete: (Long) -> Unit,
+    isLoading: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     var showDeleteConfirm by remember { mutableStateOf(false) }
@@ -128,7 +129,14 @@ fun AppReportDetailScreen(
                     .padding(innerPadding),
                 contentAlignment = Alignment.Center
             ) {
-                Text("Report record not found.", color = TextSecondary)
+                Text(
+                    text = if (isLoading) {
+                        "Loading compatibility report..."
+                    } else {
+                        "Report record not found."
+                    },
+                    color = TextSecondary
+                )
             }
         } else {
             val analyzedDate = remember(record.analyzedAtEpochMs) {
@@ -149,7 +157,6 @@ fun AppReportDetailScreen(
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    // Header Summary
                     item {
                         AsiCard(accentBorder = true, modifier = Modifier.fillMaxWidth()) {
                             Row(
@@ -190,7 +197,6 @@ fun AppReportDetailScreen(
                         }
                     }
 
-                    // Non-Execution Honest Notice
                     item {
                         Surface(
                             color = GraphiteElevated,
@@ -219,7 +225,6 @@ fun AppReportDetailScreen(
                         }
                     }
 
-                    // Application Metadata
                     item {
                         AsiCard(modifier = Modifier.fillMaxWidth()) {
                             Text(
@@ -241,7 +246,6 @@ fun AppReportDetailScreen(
                         }
                     }
 
-                    // Architecture & Device Alignment
                     item {
                         AsiCard(modifier = Modifier.fillMaxWidth()) {
                             Row(
@@ -290,7 +294,6 @@ fun AppReportDetailScreen(
                         }
                     }
 
-                    // Detected Limitations
                     item {
                         AsiCard(modifier = Modifier.fillMaxWidth()) {
                             Row(
@@ -321,7 +324,6 @@ fun AppReportDetailScreen(
                         }
                     }
 
-                    // Linked Dynamic Libraries
                     item {
                         AsiCard(modifier = Modifier.fillMaxWidth()) {
                             Text(
