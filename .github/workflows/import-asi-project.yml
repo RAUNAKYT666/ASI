@@ -1,0 +1,56 @@
+
+name: Import ASI Manager Project
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check ZIP
+        run: test -f asi-manager.zip
+
+      - name: Extract project safely
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          import shutil
+
+          root = Path("generated-project").resolve()
+          root.mkdir(parents=True, exist_ok=True)
+
+          with ZipFile("asi-manager.zip") as archive:
+              for item in archive.infolist():
+                  target = (root / item.filename).resolve()
+
+                  if target != root and root not in target.parents:
+                      raise ValueError("Unsafe ZIP path")
+
+                  if item.is_dir():
+                      target.mkdir(parents=True, exist_ok=True)
+                  else:
+                      target.parent.mkdir(parents=True, exist_ok=True)
+                      with archive.open(item) as source:
+                          with target.open("wb") as output:
+                              shutil.copyfileobj(source, output)
+          PY
+
+      - name: Save extracted project
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add generated-project
+          git diff --cached --quiet || (
+            git commit -m "Import generated ASI Manager project" &&
+            git push
+          )
+          
