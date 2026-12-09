@@ -52,10 +52,11 @@ object MachOLinkingInspector {
                 it.name == name
             } ?: return null
 
-            if (range.fileOffset < 0 ||
+            if (
+                range.fileOffset < 0 ||
                 range.size < 0 ||
-                range.fileOffset > binary.size ||
-                range.size > binary.size - range.fileOffset
+                range.fileOffset > binary.size.toLong() ||
+                range.size > binary.size.toLong() - range.fileOffset
             ) {
                 errors.add("Invalid $name data range.")
                 return null
@@ -109,13 +110,13 @@ object MachOLinkingInspector {
             )
         }
 
-        if (findRange("weak_bind") != null) {
+        if (dyldInfo.dataRanges.any { it.name == "weak_bind" }) {
             unsupported.add(
                 "Weak binding instructions are detected but not parsed yet."
             )
         }
 
-        if (findRange("lazy_bind") != null) {
+        if (dyldInfo.dataRanges.any { it.name == "lazy_bind" }) {
             unsupported.add(
                 "Lazy binding instructions are detected but not parsed yet."
             )
