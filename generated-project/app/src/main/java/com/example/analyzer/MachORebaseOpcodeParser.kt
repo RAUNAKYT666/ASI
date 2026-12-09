@@ -1,4 +1,3 @@
-
 package com.example.analyzer
 
 data class MachORebaseOperation(
@@ -28,7 +27,9 @@ object MachORebaseOpcodeParser {
     private const val DO_REBASE_ADD_ADDR_ULEB = 0x70
     private const val DO_REBASE_ULEB_TIMES_SKIPPING_ULEB = 0x80
 
+    private const val POINTER_SIZE = 8L
     private const val MAX_OPERATIONS = 100_000
+    private const val MAX_REBASE_ACTIONS = 10_000_000L
     private const val MAX_ULEB_BYTES = 10
 
     fun inspect(data: ByteArray): MachORebaseResult {
@@ -39,13 +40,15 @@ object MachORebaseOpcodeParser {
         var segmentIndex: Int? = null
         var segmentOffset: Long? = null
         var finished = false
+        var totalActions = 0L
 
         fun readUleb(): Long? {
             var result = 0L
             var shift = 0
             var count = 0
 
-            while (position < data.size &&
+            while (
+                position < data.size &&
                 count < MAX_ULEB_BYTES
             ) {
                 val value = data[position].toInt() and 0xFF
@@ -70,6 +73,17 @@ object MachORebaseOpcodeParser {
             return null
         }
 
+        fun advanceAddress(amount: Long): Boolean {
+            val current = segmentOffset ?: return false
+
+            if (amount < 0 || current > Long.MAX_VALUE - amount) {
+                return false
+            }
+
+            segmentOffset = current + amount
+            return true
+        }
+
         fun addOperation(
             opcode: Int,
             count: Long = 1,
@@ -83,16 +97,45 @@ object MachORebaseOpcodeParser {
                 return "Invalid rebase operation values."
             }
 
+            if (count > MAX_REBASE_ACTIONS - totalActions) {
+                return "Rebase action limit exceeded."
+            }
+
+            val currentOffset = segmentOffset
+                ?: return "Rebase segment is not set."
+
+            if (segmentIndex == null) {
+                return "Rebase segment is not set."
+            }
+
             operations.add(
                 MachORebaseOperation(
                     opcode = opcode,
                     type = type,
                     segmentIndex = segmentIndex,
-                    segmentOffset = segmentOffset,
+                    segmentOffset = currentOffset,
                     count = count,
                     skip = skip
                 )
             )
+
+            totalActions += count
+
+            val stride = POINTER_SIZE + skip
+
+            if (count > 0) {
+                if (stride <= 0 ||
+                    count > Long.MAX_VALUE / stride
+                ) {
+                    return "Rebase address calculation overflow."
+                }
+
+                val advance = count * stride
+
+                if (!advanceAddress(advance)) {
+                    return "Rebase address overflow."
+                }
+            }
 
             return null
         }
@@ -109,6 +152,7 @@ object MachORebaseOpcodeParser {
                     if (immediate != 0) {
                         return failure("Invalid DONE opcode.")
                     }
+
                     finished = true
                 }
 
@@ -116,6 +160,7 @@ object MachORebaseOpcodeParser {
                     if (immediate !in 1..3) {
                         return failure("Unsupported rebase type.")
                     }
+
                     type = immediate
                 }
 
@@ -131,74 +176,57 @@ object MachORebaseOpcodeParser {
                     val amount = readUleb()
                         ?: return failure("Invalid address increment.")
 
-                    if (segmentOffset == null ||
-                        segmentOffset > Long.MAX_VALUE - amount
-                    ) {
+                    if (!advanceAddress(amount)) {
                         return failure("Address increment overflow.")
                     }
-
-                    segmentOffset = segmentOffset!! + amount
                 }
 
                 ADD_ADDR_IMM_SCALED -> {
-                    val amount = immediate.toLong() * 8L
+                    val amount = immediate.toLong() * POINTER_SIZE
 
-                    if (segmentOffset == null ||
-                        segmentOffset!! > Long.MAX_VALUE - amount
-                    ) {
+                    if (!advanceAddress(amount)) {
                         return failure("Scaled address overflow.")
                     }
-
-                    segmentOffset = segmentOffset!! + amount
                 }
 
                 DO_REBASE_IMM_TIMES -> {
-                    if (segmentIndex == null ||
-                        segmentOffset == null
-                    ) {
-                        return failure("Rebase segment is not set.")
-                    }
-
                     val error = addOperation(
-                        opcode,
-                        immediate.toLong()
+                        opcode = opcode,
+                        count = immediate.toLong()
                     )
 
-                    if (error != null) return failure(error)
+                    if (error != null) {
+                        return failure(error)
+                    }
                 }
 
                 DO_REBASE_ULEB_TIMES -> {
                     val count = readUleb()
                         ?: return failure("Invalid rebase count.")
 
-                    if (segmentIndex == null ||
-                        segmentOffset == null
-                    ) {
-                        return failure("Rebase segment is not set.")
+                    val error = addOperation(
+                        opcode = opcode,
+                        count = count
+                    )
+
+                    if (error != null) {
+                        return failure(error)
                     }
-
-                    val error = addOperation(opcode, count)
-
-                    if (error != null) return failure(error)
                 }
 
                 DO_REBASE_ADD_ADDR_ULEB -> {
                     val skip = readUleb()
                         ?: return failure("Invalid rebase skip.")
 
-                    if (segmentIndex == null ||
-                        segmentOffset == null
-                    ) {
-                        return failure("Rebase segment is not set.")
-                    }
-
                     val error = addOperation(
-                        opcode,
+                        opcode = opcode,
                         count = 1,
                         skip = skip
                     )
 
-                    if (error != null) return failure(error)
+                    if (error != null) {
+                        return failure(error)
+                    }
                 }
 
                 DO_REBASE_ULEB_TIMES_SKIPPING_ULEB -> {
@@ -208,19 +236,15 @@ object MachORebaseOpcodeParser {
                     val skip = readUleb()
                         ?: return failure("Invalid rebase skip.")
 
-                    if (segmentIndex == null ||
-                        segmentOffset == null
-                    ) {
-                        return failure("Rebase segment is not set.")
-                    }
-
                     val error = addOperation(
-                        opcode,
-                        count,
-                        skip
+                        opcode = opcode,
+                        count = count,
+                        skip = skip
                     )
 
-                    if (error != null) return failure(error)
+                    if (error != null) {
+                        return failure(error)
+                    }
                 }
 
                 else -> {
