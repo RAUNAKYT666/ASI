@@ -23,6 +23,15 @@ sealed interface IpaImportUiState {
         val progress: IpaAnalysisProgress
     ) : IpaImportUiState
 
+    data class LoadingArchive(
+        val fileName: String
+    ) : IpaImportUiState
+
+    data class Browsing(
+        val fileName: String,
+        val entries: List<IpaArchiveEntry>
+    ) : IpaImportUiState
+
     data class Completed(
         val report: CompatibilityReport,
         val savedRecordId: Long?
@@ -40,21 +49,62 @@ class IpaImportViewModel(
     private val settingsPreferences: SettingsPreferences
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow<IpaImportUiState>(IpaImportUiState.Idle)
+    private val _uiState =
+        MutableStateFlow<IpaImportUiState>(IpaImportUiState.Idle)
+
     val uiState: StateFlow<IpaImportUiState> = _uiState.asStateFlow()
+
+    fun browseSelectedUri(uri: Uri?) {
+        if (uri == null) return
+
+        viewModelScope.launch {
+            var docName: String? = null
+
+            try {
+                val docInfo = importManager.queryDocumentMetadata(uri)
+                docName = docInfo.displayName
+
+                _uiState.value =
+                    IpaImportUiState.LoadingArchive(docInfo.displayName)
+
+                val entries = importManager.browseArchive(uri)
+
+                _uiState.value = IpaImportUiState.Browsing(
+                    fileName = docInfo.displayName,
+                    entries = entries
+                )
+            } catch (e: SecurityException) {
+                _uiState.value = IpaImportUiState.Failed(
+                    fileName = docName,
+                    message = "Permission denied: ${e.message ?: "Cannot read this file."}"
+                )
+            } catch (e: Exception) {
+                _uiState.value = IpaImportUiState.Failed(
+                    fileName = docName,
+                    message = "Unable to browse IPA archive: ${e.message ?: "Unexpected error"}"
+                )
+            }
+        }
+    }
 
     fun handleSelectedUri(uri: Uri?) {
         if (uri == null) return
 
         viewModelScope.launch {
             var docName: String? = null
+
             try {
                 val docInfo = importManager.queryDocumentMetadata(uri)
                 docName = docInfo.displayName
+
                 _uiState.value = IpaImportUiState.Analyzing(
                     fileName = docInfo.displayName,
                     fileSizeBytes = docInfo.sizeBytes,
-                    progress = IpaAnalysisProgress("Preparing SAF stream…", 0, 0.02f)
+                    progress = IpaAnalysisProgress(
+                        "Preparing SAF stream…",
+                        0,
+                        0.02f
+                    )
                 )
 
                 val report = importManager.inspectDocument(docInfo) { progress ->
@@ -65,8 +115,11 @@ class IpaImportViewModel(
                     )
                 }
 
-                val autoSave = settingsPreferences.settingsFlow.first().autoSaveToLibrary
-                val savedId = if (autoSave) repository.saveReport(report) else null
+                val autoSave =
+                    settingsPreferences.settingsFlow.first().autoSaveToLibrary
+
+                val savedId =
+                    if (autoSave) repository.saveReport(report) else null
 
                 _uiState.value = IpaImportUiState.Completed(
                     report = report,
@@ -87,7 +140,9 @@ class IpaImportViewModel(
     }
 
     fun saveCurrentReportToLibrary() {
-        val current = _uiState.value as? IpaImportUiState.Completed ?: return
+        val current =
+            _uiState.value as? IpaImportUiState.Completed ?: return
+
         if (current.savedRecordId != null) return
 
         viewModelScope.launch {
@@ -105,9 +160,14 @@ class IpaImportViewModel(
         private val repository: AnalyzedAppRepository,
         private val settingsPreferences: SettingsPreferences
     ) : ViewModelProvider.Factory {
+
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return IpaImportViewModel(importManager, repository, settingsPreferences) as T
+            return IpaImportViewModel(
+                importManager,
+                repository,
+                settingsPreferences
+            ) as T
         }
     }
 }
