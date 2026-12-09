@@ -27,7 +27,11 @@ import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -49,6 +53,7 @@ import com.example.app_library.AppLibraryViewModel
 import com.example.app_library.AppReportDetailScreen
 import com.example.dashboard.DashboardScreen
 import com.example.dashboard.DashboardViewModel
+import com.example.data.AnalyzedAppRecord
 import com.example.installer.IpaImportViewModel
 import com.example.installer.IpaImporterScreen
 import com.example.runtime.NativeRuntimeScreen
@@ -121,20 +126,35 @@ fun AsiAppRoot(app: AsiApplication) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
-    val isDetailRoute = currentDestination?.route?.startsWith("report_detail") == true
+    val isDetailRoute =
+        currentDestination?.route?.startsWith("report_detail") == true
 
     val dashboardViewModel: DashboardViewModel = viewModel(
-        factory = DashboardViewModel.Factory(app.telemetryProvider, app.repository)
+        factory = DashboardViewModel.Factory(
+            app.telemetryProvider,
+            app.repository
+        )
     )
+
     val importViewModel: IpaImportViewModel = viewModel(
-        factory = IpaImportViewModel.Factory(app.importManager, app.repository, app.settingsPreferences)
+        factory = IpaImportViewModel.Factory(
+            app.importManager,
+            app.repository,
+            app.settingsPreferences
+        )
     )
+
     val libraryViewModel: AppLibraryViewModel = viewModel(
         factory = AppLibraryViewModel.Factory(app.repository)
     )
+
     val runtimeViewModel: NativeRuntimeViewModel = viewModel()
+
     val settingsViewModel: SettingsViewModel = viewModel(
-        factory = SettingsViewModel.Factory(app.settingsPreferences, app.repository)
+        factory = SettingsViewModel.Factory(
+            app.settingsPreferences,
+            app.repository
+        )
     )
 
     val navigateTab: (String) -> Unit = { targetRoute ->
@@ -158,13 +178,21 @@ fun AsiAppRoot(app: AsiApplication) {
                 if (!useNavigationRail && !isDetailRoute) {
                     NavigationBar(containerColor = GraphiteBase) {
                         TopLevelTab.entries.forEach { tab ->
-                            val selected = currentDestination?.hierarchy?.any { it.route == tab.route } == true
+                            val selected =
+                                currentDestination?.hierarchy?.any {
+                                    it.route == tab.route
+                                } == true
+
                             NavigationBarItem(
                                 selected = selected,
                                 onClick = { navigateTab(tab.route) },
                                 icon = {
                                     Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        imageVector = if (selected) {
+                                            tab.selectedIcon
+                                        } else {
+                                            tab.unselectedIcon
+                                        },
                                         contentDescription = tab.label
                                     )
                                 },
@@ -189,21 +217,31 @@ fun AsiAppRoot(app: AsiApplication) {
                 }
             }
         ) { innerPadding ->
+
             Row(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
+
                 if (useNavigationRail && !isDetailRoute) {
                     NavigationRail(containerColor = GraphiteBase) {
                         TopLevelTab.entries.forEach { tab ->
-                            val selected = currentDestination?.hierarchy?.any { it.route == tab.route } == true
+                            val selected =
+                                currentDestination?.hierarchy?.any {
+                                    it.route == tab.route
+                                } == true
+
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = { navigateTab(tab.route) },
                                 icon = {
                                     Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        imageVector = if (selected) {
+                                            tab.selectedIcon
+                                        } else {
+                                            tab.unselectedIcon
+                                        },
                                         contentDescription = tab.label
                                     )
                                 },
@@ -226,70 +264,139 @@ fun AsiAppRoot(app: AsiApplication) {
                     startDestination = AsiRoutes.DASHBOARD,
                     modifier = Modifier.weight(1f)
                 ) {
+
                     composable(AsiRoutes.DASHBOARD) {
-                        val state by dashboardViewModel.uiState.collectAsStateWithLifecycle()
+                        val state by dashboardViewModel.uiState
+                            .collectAsStateWithLifecycle()
+
                         DashboardScreen(
                             uiState = state,
-                            onNavigateToImporter = { navigateTab(AsiRoutes.IMPORTER) },
-                            onNavigateToRuntime = { navigateTab(AsiRoutes.RUNTIME) },
-                            onNavigateToLibrary = { navigateTab(AsiRoutes.LIBRARY) },
-                            onOpenRecord = { id -> navController.navigate(AsiRoutes.reportDetail(id)) },
-                            onRefreshTelemetry = dashboardViewModel::refreshTelemetry
+                            onNavigateToImporter = {
+                                navigateTab(AsiRoutes.IMPORTER)
+                            },
+                            onNavigateToRuntime = {
+                                navigateTab(AsiRoutes.RUNTIME)
+                            },
+                            onNavigateToLibrary = {
+                                navigateTab(AsiRoutes.LIBRARY)
+                            },
+                            onOpenRecord = { id ->
+                                navController.navigate(
+                                    AsiRoutes.reportDetail(id)
+                                )
+                            },
+                            onRefreshTelemetry =
+                                dashboardViewModel::refreshTelemetry
                         )
                     }
 
                     composable(AsiRoutes.IMPORTER) {
-                        val state by importViewModel.uiState.collectAsStateWithLifecycle()
+                        val state by importViewModel.uiState
+                            .collectAsStateWithLifecycle()
+
                         IpaImporterScreen(
                             uiState = state,
-                            onSelectUri = importViewModel::handleSelectedUri,
-                            onSaveToLibrary = importViewModel::saveCurrentReportToLibrary,
-                            onOpenSavedReport = { id -> navController.navigate(AsiRoutes.reportDetail(id)) },
+                            onSelectUri =
+                                importViewModel::handleSelectedUri,
+                            onSaveToLibrary =
+                                importViewModel::saveCurrentReportToLibrary,
+                            onOpenSavedReport = { id ->
+                                navController.navigate(
+                                    AsiRoutes.reportDetail(id)
+                                )
+                            },
                             onReset = importViewModel::reset
                         )
                     }
 
                     composable(AsiRoutes.LIBRARY) {
-                        val state by libraryViewModel.uiState.collectAsStateWithLifecycle()
+                        val state by libraryViewModel.uiState
+                            .collectAsStateWithLifecycle()
+
                         AppLibraryScreen(
                             uiState = state,
-                            onSearchChanged = libraryViewModel::onSearchQueryChanged,
-                            onFilterSelected = libraryViewModel::onFilterSelected,
-                            onOpenRecord = { id -> navController.navigate(AsiRoutes.reportDetail(id)) },
-                            onDeleteRecord = libraryViewModel::deleteRecord,
-                            onNavigateToImporter = { navigateTab(AsiRoutes.IMPORTER) }
+                            onSearchChanged =
+                                libraryViewModel::onSearchQueryChanged,
+                            onFilterSelected =
+                                libraryViewModel::onFilterSelected,
+                            onOpenRecord = { id ->
+                                navController.navigate(
+                                    AsiRoutes.reportDetail(id)
+                                )
+                            },
+                            onDeleteRecord =
+                                libraryViewModel::deleteRecord,
+                            onNavigateToImporter = {
+                                navigateTab(AsiRoutes.IMPORTER)
+                            }
                         )
                     }
 
                     composable(AsiRoutes.RUNTIME) {
-                        val state by runtimeViewModel.runtimeState.collectAsStateWithLifecycle()
+                        val state by runtimeViewModel.runtimeState
+                            .collectAsStateWithLifecycle()
+
                         NativeRuntimeScreen(
                             runtimeState = state,
-                            onRecheckBridge = runtimeViewModel::recheckBridge
+                            onRecheckBridge =
+                                runtimeViewModel::recheckBridge
                         )
                     }
 
                     composable(AsiRoutes.SETTINGS) {
-                        val state by settingsViewModel.settingsState.collectAsStateWithLifecycle()
+                        val state by settingsViewModel.settingsState
+                            .collectAsStateWithLifecycle()
+
                         SettingsScreen(
                             settingsState = state,
-                            onToggleAutoSave = settingsViewModel::setAutoSave,
-                            onToggleStrictZip = settingsViewModel::setStrictZipValidation,
-                            onToggleExtractIcons = settingsViewModel::setExtractIcons,
-                            onSelectMaxBufferMb = settingsViewModel::setMaxBinaryReadMb,
-                            onClearLibrary = settingsViewModel::clearAllRecords
+                            onToggleAutoSave =
+                                settingsViewModel::setAutoSave,
+                            onToggleStrictZip =
+                                settingsViewModel::setStrictZipValidation,
+                            onToggleExtractIcons =
+                                settingsViewModel::setExtractIcons,
+                            onSelectMaxBufferMb =
+                                settingsViewModel::setMaxBinaryReadMb,
+                            onClearLibrary =
+                                settingsViewModel::clearAllRecords
                         )
                     }
 
                     composable(
                         route = AsiRoutes.REPORT_DETAIL,
-                        arguments = listOf(navArgument("recordId") { type = NavType.LongType })
+                        arguments = listOf(
+                            navArgument("recordId") {
+                                type = NavType.LongType
+                            }
+                        )
                     ) { entry ->
-                        val recordId = entry.arguments?.getLong("recordId") ?: -1L
-                        val record by libraryViewModel.observeRecord(recordId).collectAsStateWithLifecycle()
+
+                        val recordId =
+                            entry.arguments?.getLong("recordId") ?: -1L
+
+                        var record by remember(recordId) {
+                            mutableStateOf<AnalyzedAppRecord?>(null)
+                        }
+
+                        var recordLoaded by remember(recordId) {
+                            mutableStateOf(false)
+                        }
+
+                        LaunchedEffect(recordId) {
+                            libraryViewModel
+                                .observeRecord(recordId)
+                                .collect { loadedRecord ->
+                                    record = loadedRecord
+                                    recordLoaded = true
+                                }
+                        }
+
                         AppReportDetailScreen(
                             record = record,
-                            onBack = { navController.popBackStack() },
+                            isLoading = !recordLoaded,
+                            onBack = {
+                                navController.popBackStack()
+                            },
                             onDelete = libraryViewModel::deleteRecord
                         )
                     }
