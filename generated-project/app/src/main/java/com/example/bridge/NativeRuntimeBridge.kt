@@ -3,12 +3,9 @@ package com.example.bridge
 import android.os.Build
 
 /**
- * Clean JNI integration boundary between the Kotlin/Compose ASI Manager layer and
- * future native C/C++ subsystem libraries (`libasi_runtime.so`).
- *
- * Milestone 1 (`0.1.0`) intentionally ships without compiled runtime execution binaries.
- * Calling [inspectRuntimeState] attempts a safe library load and truthfully reports
- * unimplemented components without faking availability.
+ * JNI boundary between the Android app and the ASI native runtime.
+ * The native inspector validates Mach-O load commands only.
+ * It does not load or execute iOS applications.
  */
 object NativeRuntimeBridge {
 
@@ -25,18 +22,22 @@ object NativeRuntimeBridge {
 
     private fun ensureLibraryLoadAttempted() {
         if (loadAttempted) return
+
         synchronized(this) {
             if (loadAttempted) return
+
             try {
                 System.loadLibrary(NATIVE_LIB_NAME)
                 libraryLoaded = true
                 loadErrorReason = null
             } catch (e: UnsatisfiedLinkError) {
                 libraryLoaded = false
-                loadErrorReason = e.message ?: "lib$NATIVE_LIB_NAME.so is not packaged in this milestone build."
+                loadErrorReason = e.message
+                    ?: "Native library could not be loaded."
             } catch (e: SecurityException) {
                 libraryLoaded = false
-                loadErrorReason = e.message ?: "Native library load blocked by security policy."
+                loadErrorReason = e.message
+                    ?: "Native library loading was blocked."
             } finally {
                 loadAttempted = true
             }
@@ -48,17 +49,45 @@ object NativeRuntimeBridge {
         return libraryLoaded
     }
 
+    /**
+     * Returns the number of valid Mach-O load commands.
+     *
+     * Returns:
+     * null = native library unavailable
+     * -1 = unsupported or invalid Mach-O header
+     * -2 = malformed or truncated load commands
+     * 0 or higher = successfully inspected command count
+     *
+     * Pass the complete Mach-O binary slice, not just its header.
+     */
+    fun inspectMachOLoadCommands(binaryBytes: ByteArray): Int? {
+        ensureLibraryLoadAttempted()
+
+        if (!libraryLoaded) return null
+        if (binaryBytes.size < 32) return -1
+
+        return runCatching {
+            nativeInspectMachOLoadCommands(binaryBytes)
+        }.getOrDefault(-2)
+    }
+
     fun inspectRuntimeState(): NativeRuntimeState {
         ensureLibraryLoadAttempted()
+
         val hostAbis = Build.SUPPORTED_ABIS?.toList().orEmpty()
+
         val jniProtocol = if (libraryLoaded) {
-            runCatching { nativeGetProtocolVersion() }.getOrElse { "unavailable" }
+            runCatching {
+                nativeGetProtocolVersion()
+            }.getOrDefault("unavailable")
         } else {
-            "0.1.0-prep (JNI bridge defined, native .so not linked)"
+            "0.1.0-prep (native library unavailable)"
         }
 
         val initStatus = if (libraryLoaded) {
-            when (runCatching { nativeGetSubsystemState() }.getOrDefault(-1)) {
+            when (runCatching {
+                nativeGetSubsystemState()
+            }.getOrDefault(-1)) {
                 4 -> "Initialized"
                 2 -> "Bridge loaded — dyld/Mach-O runtime not installed"
                 else -> "Bridge loaded — subsystem uninitialized"
@@ -68,13 +97,13 @@ object NativeRuntimeBridge {
         }
 
         return NativeRuntimeState(
-            runtimeVersion = "0.1.0 (Milestone 1 — Inspector)",
+            runtimeVersion = "0.1.0 (Mach-O Inspector)",
             statusHeadline = "Native iOS runtime not installed.",
             initializationStatus = initStatus,
             nativeLibraryName = "lib$NATIVE_LIB_NAME.so",
             nativeLibraryAvailable = libraryLoaded,
             loadDiagnosticMessage = loadErrorReason
-                ?: "JNI bridge loaded successfully; runtime subsystems awaiting Milestone 2+.",
+                ?: "JNI bridge loaded; runtime execution components are still in development.",
             jniProtocolVersion = jniProtocol,
             hostDeviceAbis = hostAbis,
             targetRuntimeArch = "arm64-v8a (Darwin arm64)",
@@ -82,77 +111,89 @@ object NativeRuntimeBridge {
         )
     }
 
-    private fun buildComponentMatrix(nativeLibLoaded: Boolean): List<RuntimeComponentStatus> {
+    private fun buildComponentMatrix(
+        nativeLibLoaded: Boolean
+    ): List<RuntimeComponentStatus> {
         return listOf(
             RuntimeComponentStatus(
                 id = "saf_importer",
                 name = "SAF Streaming IPA Importer",
                 layer = "Android SDK / Storage",
-                description = "Zero-permission Storage Access Framework streaming archive reader with ZIP traversal protection.",
+                description = "Reads IPA archives locally using Android's Storage Access Framework.",
                 availability = ComponentAvailability.IMPLEMENTED
             ),
             RuntimeComponentStatus(
                 id = "plist_parser",
                 name = "XML & Binary Info.plist Parser",
                 layer = "Package Analyzer",
-                description = "Parses XML and Apple binary (bplist00) property lists locally without cloud dependencies.",
+                description = "Reads application property-list metadata.",
                 availability = ComponentAvailability.IMPLEMENTED
             ),
             RuntimeComponentStatus(
                 id = "macho_inspector",
-                name = "Mach-O & Fat Binary Header Parser",
-                layer = "Binary Analyzer",
-                description = "Inspects MH_MAGIC_64, FAT_MAGIC slices, CPU type, minOS load commands, and LC_LOAD_DYLIB entries.",
-                availability = ComponentAvailability.IMPLEMENTED
+                name = "Mach-O Load Command Inspector",
+                layer = "Native Binary Analyzer",
+                description = "Validates supported 64-bit Mach-O headers and load-command boundaries.",
+                availability = if (nativeLibLoaded) {
+                    ComponentAvailability.IMPLEMENTED
+                } else {
+                    ComponentAvailability.PREPARED_STUB
+                }
             ),
             RuntimeComponentStatus(
                 id = "compat_engine",
-                name = "Honest Compatibility Assessment",
+                name = "Compatibility Assessment",
                 layer = "Diagnostics",
-                description = "Evaluates ABI alignment, system framework dependencies, FairPlay/signature notes, and runtime gaps.",
+                description = "Reports known compatibility gaps and binary information.",
                 availability = ComponentAvailability.IMPLEMENTED
             ),
             RuntimeComponentStatus(
                 id = "jni_bridge",
-                name = "JNI Native Bridge Contract",
+                name = "JNI Native Bridge",
                 layer = "Bridge / NDK C++",
-                description = "Kotlin external declarations, CMakeLists.txt, and C++ JNI skeleton prepared for ARM64 builds.",
-                availability = if (nativeLibLoaded) ComponentAvailability.IMPLEMENTED else ComponentAvailability.PREPARED_STUB
+                description = "Connects Kotlin to the native ASI library.",
+                availability = if (nativeLibLoaded) {
+                    ComponentAvailability.IMPLEMENTED
+                } else {
+                    ComponentAvailability.PREPARED_STUB
+                }
             ),
             RuntimeComponentStatus(
                 id = "macho_loader",
                 name = "Darwin Mach-O User-Space Loader",
-                layer = "Native Runtime (Milestone 2+)",
-                description = "Maps __TEXT/__DATA segments, rebases chained fixups, and resolves dyld symbols in memory.",
+                layer = "Native Runtime",
+                description = "Memory mapping, relocations and symbol resolution are not implemented.",
                 availability = ComponentAvailability.NOT_IMPLEMENTED
             ),
             RuntimeComponentStatus(
                 id = "syscall_shim",
-                name = "XNU / BSD Syscall Translation Layer",
-                layer = "Kernel / Bionic Bridge",
-                description = "Translates Darwin Mach traps and BSD syscalls to Linux/Android Bionic equivalents.",
+                name = "XNU / BSD Syscall Translation",
+                layer = "Kernel Compatibility",
+                description = "Darwin system-call translation is not implemented.",
                 availability = ComponentAvailability.NOT_IMPLEMENTED
             ),
             RuntimeComponentStatus(
                 id = "objc_swift_runtime",
-                name = "Objective-C & Swift ABI Runtime",
+                name = "Objective-C & Swift Runtime",
                 layer = "Language Runtime",
-                description = "Provides libobjc message dispatch, ARC hooks, and Swift standard library shims.",
+                description = "Objective-C and Swift runtime compatibility is not implemented.",
                 availability = ComponentAvailability.NOT_IMPLEMENTED
             ),
             RuntimeComponentStatus(
                 id = "uikit_metal_bridge",
-                name = "UIKit / CoreGraphics / Metal Surface Bridge",
-                layer = "Graphics & UI Subsystem",
-                description = "Maps UIKit/CALayer rendering pipelines onto Android SurfaceControl and Vulkan.",
+                name = "UIKit / CoreGraphics / Metal Bridge",
+                layer = "Graphics",
+                description = "iOS graphics and interface compatibility is not implemented.",
                 availability = ComponentAvailability.NOT_IMPLEMENTED
             )
         )
     }
 
-    // JNI native declarations prepared for libasi_runtime.so
     private external fun nativeGetProtocolVersion(): String
     private external fun nativeGetTargetAbi(): String
     private external fun nativeGetSubsystemState(): Int
     private external fun nativeProbeMachOMagic(headerBytes: ByteArray): Int
+    private external fun nativeInspectMachOLoadCommands(
+        binaryBytes: ByteArray
+    ): Int
 }
