@@ -1,4 +1,3 @@
-
 name: Build ASI Manager
 
 on:
@@ -34,9 +33,12 @@ jobs:
         with:
           packages: platform-tools
 
-      - name: Install Android SDK packages
+      - name: Install Android SDK, NDK and CMake
         run: |
-          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+          sdkmanager "platforms;android-36" \
+            "build-tools;36.0.0" \
+            "ndk;27.2.12479018" \
+            "cmake;3.22.1"
 
       - name: Generate temporary debug keystore
         run: |
@@ -53,7 +55,7 @@ jobs:
       - name: Make Gradle executable
         run: chmod +x gradlew
 
-      - name: Build debug APK
+      - name: Build debug APK with native ARM64 library
         run: ./gradlew :app:assembleDebug --no-daemon
 
       - name: Upload APK
