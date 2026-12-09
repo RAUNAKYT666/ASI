@@ -48,6 +48,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.AsiApplication
+import com.example.apple.AppleAccountScreen
 import com.example.app_library.AppLibraryScreen
 import com.example.app_library.AppLibraryViewModel
 import com.example.app_library.AppReportDetailScreen
@@ -71,6 +72,7 @@ object AsiRoutes {
     const val IMPORTER = "importer"
     const val LIBRARY = "library"
     const val RUNTIME = "runtime"
+    const val APPLE = "apple"
     const val SETTINGS = "settings"
     const val REPORT_DETAIL = "report_detail/{recordId}"
 
@@ -111,6 +113,13 @@ private enum class TopLevelTab(
         selectedIcon = Icons.Filled.DeveloperBoard,
         unselectedIcon = Icons.Outlined.DeveloperBoard,
         testTag = "nav_runtime"
+    ),
+    APPLE(
+        route = AsiRoutes.APPLE,
+        label = "Apple",
+        selectedIcon = Icons.Filled.Settings,
+        unselectedIcon = Icons.Outlined.Settings,
+        testTag = "nav_apple"
     ),
     SETTINGS(
         route = AsiRoutes.SETTINGS,
@@ -341,6 +350,10 @@ fun AsiAppRoot(app: AsiApplication) {
                             onRecheckBridge =
                                 runtimeViewModel::recheckBridge
                         )
+                    }
+
+                    composable(AsiRoutes.APPLE) {
+                        AppleAccountScreen()
                     }
 
                     composable(AsiRoutes.SETTINGS) {
