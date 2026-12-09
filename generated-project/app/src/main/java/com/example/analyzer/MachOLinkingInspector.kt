@@ -1,4 +1,3 @@
-
 package com.example.analyzer
 
 /**
@@ -18,7 +17,7 @@ object MachOLinkingInspectionService {
     ): IpaAnalysisResult {
         if (executableBytes.isEmpty()) {
             return analysis.copy(
-                warnings = analysis.warnings + 
+                warnings = analysis.warnings +
                     "Mach-O linking inspection skipped: executable is empty.",
                 linkingInfo = null
             )
@@ -36,10 +35,9 @@ object MachOLinkingInspectionService {
             )
         }
 
-        val additionalWarnings = buildList {
-            addAll(inspection.errors)
-            addAll(inspection.unsupportedFeatures)
-        }
+        val additionalWarnings = mutableListOf<String>()
+        additionalWarnings.addAll(inspection.errors)
+        additionalWarnings.addAll(inspection.unsupportedFeatures)
 
         return analysis.copy(
             linkingInfo = inspection,
