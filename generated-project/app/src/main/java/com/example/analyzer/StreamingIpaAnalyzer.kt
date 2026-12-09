@@ -562,5 +562,33 @@ class StreamingIpaAnalyzer(
         }
     }
 
-    private fun invalidArchiveResult(
-        fi
+        private fun invalidArchiveResult(
+        fileName: String,
+        fileSizeBytes: Long,
+        reason: String
+    ): IpaAnalysisResult {
+        return IpaAnalysisResult(
+            archiveFileName = fileName,
+            archiveSizeBytes = fileSizeBytes,
+            isValidZip = false,
+            hasPayloadDirectory = false,
+            appBundleDirectory = null,
+            hasInfoPlist = false,
+            metadata = AppBundleMetadata(
+                parseError = reason
+            ),
+            machOInfo = null,
+            signature = SignatureMetadata(
+                hasCodeSignatureFolder = false,
+                hasEmbeddedProvisioningProfile = false,
+                hasMachOCodeSignatureCmd = false,
+                hasEncryptedCryptId = false,
+                summary = "Archive could not be analyzed"
+            ),
+            extractedIconPath = null,
+            totalEntryCount = 0,
+            warnings = listOf(reason),
+            failureReason = reason
+        )
+    }
+}
