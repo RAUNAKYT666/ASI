@@ -1,5 +1,7 @@
+
 package com.example.installer
 
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -63,18 +65,23 @@ import com.example.ui.theme.TextTertiary
 @Composable
 fun IpaImporterScreen(
     uiState: IpaImportUiState,
-    onSelectUri: (android.net.Uri?) -> Unit,
+    onSelectUri: (Uri?) -> Unit,
+    onBrowseUri: (Uri?) -> Unit,
     onSaveToLibrary: () -> Unit,
     onOpenSavedReport: (Long) -> Unit,
     onReset: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val openDocumentLauncher = rememberLauncherForActivityResult(
+    val inspectLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) {
-            onSelectUri(uri)
-        }
+        if (uri != null) onSelectUri(uri)
+    }
+
+    val browseLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) onBrowseUri(uri)
     }
 
     Box(
@@ -92,12 +99,11 @@ fun IpaImporterScreen(
         ) {
             item {
                 SectionHeader(
-                    title = "IPA Package Inspector",
-                    subtitle = "Storage Access Framework • Streaming ZIP & Mach-O Analysis"
+                    title = "IPA Package Explorer",
+                    subtitle = "Inspect application archives and browse their contents"
                 )
             }
 
-            // Local-First Security Guarantee Card
             item {
                 Surface(
                     color = ElectricBlueContainer.copy(alpha = 0.55f),
@@ -113,12 +119,12 @@ fun IpaImporterScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Lock,
-                            contentDescription = "Local processing security notice",
+                            contentDescription = "Security notice",
                             tint = ElectricBlueBright,
                             modifier = Modifier.size(20.dp)
                         )
                         Text(
-                            text = "Archives are inspected locally in bounded streaming chunks with ZIP path-traversal protection. No files are uploaded or executed.",
+                            text = "IPA files are read locally. ASI does not upload or execute selected applications. Archive browsing uses bounded streaming and path-traversal protection.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -126,7 +132,6 @@ fun IpaImporterScreen(
                 }
             }
 
-            // Action Picker Card
             item {
                 AsiCard(
                     elevated = true,
@@ -134,29 +139,57 @@ fun IpaImporterScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Select iOS Application Archive (.ipa)",
+                        text = "Choose an iOS application archive",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
+
                     Spacer(modifier = Modifier.height(6.dp))
+
                     Text(
-                        text = "Uses Android Storage Access Framework without requesting broad storage permissions. Supports large IPAs on 4 GB RAM devices.",
+                        text = "Select an IPA file from your Android device. You can inspect its compatibility information or browse its internal files.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
+
                     Spacer(modifier = Modifier.height(14.dp))
+
                     Button(
                         onClick = {
-                            openDocumentLauncher.launch(
-                                arrayOf("*/*")
-                            )
+                            inspectLauncher.launch(arrayOf("*/*"))
                         },
-                        enabled = uiState !is IpaImportUiState.Analyzing,
+                        enabled = uiState !is IpaImportUiState.Analyzing &&
+                            uiState !is IpaImportUiState.LoadingArchive,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(50.dp)
                             .testTag("select_ipa_picker_button"),
-                        colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ElectricBlue
+                        ),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Visibility,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Inspect IPA")
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    OutlinedButton(
+                        onClick = {
+                            browseLauncher.launch(arrayOf("*/*"))
+                        },
+                        enabled = uiState !is IpaImportUiState.Analyzing &&
+                            uiState !is IpaImportUiState.LoadingArchive,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp),
+                        border = BorderStroke(1.dp, ElectricBlue),
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Icon(
@@ -165,17 +198,161 @@ fun IpaImporterScreen(
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (uiState is IpaImportUiState.Analyzing) "Inspecting Archive…" else "Choose .ipa File",
-                            style = MaterialTheme.typography.labelLarge
-                        )
+                        Text("Browse IPA contents")
                     }
                 }
             }
 
-            // Dynamic State Body
             item {
-                AnimatedVisibility(visible = uiState is IpaImportUiState.Analyzing) {
+                AnimatedVisibility(
+                    visible = uiState is IpaImportUiState.LoadingArchive
+                ) {
+                    if (uiState is IpaImportUiState.LoadingArchive) {
+                        AsiCard(
+                            accentBorder = true,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Reading archive",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = uiState.fileName,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth(),
+                                color = ElectricBlue,
+                                trackColor = GraphiteElevated
+                            )
+                        }
+                    }
+                }
+            }
+
+            item {
+                AnimatedVisibility(
+                    visible = uiState is IpaImportUiState.Browsing
+                ) {
+                    if (uiState is IpaImportUiState.Browsing) {
+                        AsiCard(
+                            accentBorder = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("ipa_archive_browser_card")
+                        ) {
+                            Text(
+                                text = "Archive contents",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+
+                            Spacer(modifier = Modifier.height(4.dp))
+
+                            Text(
+                                text = uiState.fileName,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            Text(
+                                text = "${uiState.entries.size} entries found",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = ElectricBlueBright
+                            )
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            if (uiState.entries.isEmpty()) {
+                                Text(
+                                    text = "No archive entries were found.",
+                                    color = TextSecondary,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            } else {
+                                uiState.entries.take(300).forEach { entry ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.FolderOpen,
+                                            contentDescription = null,
+                                            tint = if (entry.isDirectory) {
+                                                ElectricBlueBright
+                                            } else {
+                                                TextTertiary
+                                            },
+                                            modifier = Modifier.size(19.dp)
+                                        )
+
+                                        Column(
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text(
+                                                text = entry.name,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 3,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+
+                                            Text(
+                                                text = if (entry.isDirectory) {
+                                                    "Folder"
+                                                } else {
+                                                    formatByteSize(entry.sizeBytes)
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = TextTertiary
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (uiState.entries.size > 300) {
+                                    Text(
+                                        text = "Showing the first 300 entries to keep the screen responsive. Total entries: ${uiState.entries.size}.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextSecondary
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(14.dp))
+
+                            OutlinedButton(
+                                onClick = onReset,
+                                modifier = Modifier.fillMaxWidth(),
+                                border = BorderStroke(1.dp, GraphiteOutline)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.RestartAlt,
+                                    contentDescription = null
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Close archive")
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                AnimatedVisibility(
+                    visible = uiState is IpaImportUiState.Analyzing
+                ) {
                     if (uiState is IpaImportUiState.Analyzing) {
                         AsiCard(
                             accentBorder = true,
@@ -190,6 +367,7 @@ fun IpaImporterScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+
                             if (uiState.fileSizeBytes > 0) {
                                 Text(
                                     text = "Archive size: ${formatByteSize(uiState.fileSizeBytes)}",
@@ -197,16 +375,22 @@ fun IpaImporterScreen(
                                     color = TextTertiary
                                 )
                             }
+
                             Spacer(modifier = Modifier.height(12.dp))
+
                             LinearProgressIndicator(
-                                progress = { uiState.progress.fraction.coerceIn(0.05f, 1f) },
+                                progress = {
+                                    uiState.progress.fraction.coerceIn(0.05f, 1f)
+                                },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(6.dp),
                                 color = ElectricBlue,
                                 trackColor = GraphiteElevated
                             )
+
                             Spacer(modifier = Modifier.height(10.dp))
+
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
@@ -228,12 +412,17 @@ fun IpaImporterScreen(
             }
 
             item {
-                AnimatedVisibility(visible = uiState is IpaImportUiState.Failed) {
+                AnimatedVisibility(
+                    visible = uiState is IpaImportUiState.Failed
+                ) {
                     if (uiState is IpaImportUiState.Failed) {
                         Surface(
                             color = StatusUnsupportedBg,
                             shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, StatusUnsupported.copy(alpha = 0.45f)),
+                            border = BorderStroke(
+                                1.dp,
+                                StatusUnsupported.copy(alpha = 0.45f)
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("import_error_card")
@@ -248,174 +437,4 @@ fun IpaImporterScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.ErrorOutline,
-                                        contentDescription = "Inspection error",
-                                        tint = StatusUnsupported
-                                    )
-                                    Text(
-                                        text = "Archive Inspection Failed",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = StatusUnsupported
-                                    )
-                                }
-                                if (!uiState.fileName.isNullOrBlank()) {
-                                    Text(
-                                        text = uiState.fileName,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = TextSecondary
-                                    )
-                                }
-                                Text(
-                                    text = uiState.message,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                OutlinedButton(
-                                    onClick = onReset,
-                                    border = BorderStroke(1.dp, StatusUnsupported.copy(alpha = 0.5f)),
-                                    modifier = Modifier.height(48.dp)
-                                ) {
-                                    Icon(Icons.Rounded.RestartAlt, contentDescription = null, tint = StatusUnsupported)
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Clear Error", color = StatusUnsupported)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            item {
-                AnimatedVisibility(visible = uiState is IpaImportUiState.Completed) {
-                    if (uiState is IpaImportUiState.Completed) {
-                        val report = uiState.report
-                        val meta = report.analysis.metadata
-                        val appTitle = meta.bestDisplayName ?: report.analysis.archiveFileName
-
-                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            AsiCard(
-                                accentBorder = true,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("inspection_result_card")
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    SafeAppIcon(
-                                        iconPath = report.analysis.extractedIconPath,
-                                        appName = appTitle,
-                                        size = 52.dp
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = appTitle,
-                                            style = MaterialTheme.typography.titleLarge,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = meta.bundleIdentifier ?: "Bundle ID unavailable",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = ElectricBlueBright,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(12.dp))
-                                CompatibilityBadge(status = report.status)
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    text = report.headlineReason,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Spacer(modifier = Modifier.height(12.dp))
-
-                                KeyValueRow("Version", meta.formattedVersion ?: "Unknown", monospaceValue = true)
-                                KeyValueRow("Minimum iOS", meta.minimumOsVersion ?: report.analysis.machOInfo?.minOsFromMachO ?: "Not specified", monospaceValue = true)
-                                KeyValueRow("Plist Format", meta.plistFormat.label)
-                                KeyValueRow("Executable", meta.executableName ?: "Not declared", monospaceValue = true)
-                                KeyValueRow(
-                                    "Architectures",
-                                    report.detectedArchitectures.ifEmpty { listOf("None detected") }.joinToString(", "),
-                                    monospaceValue = true
-                                )
-                                KeyValueRow("Linked Dylibs", "${report.requiredDependencies.size} inspected")
-                                KeyValueRow("Signature", report.signatureStatus)
-
-                                Spacer(modifier = Modifier.height(14.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    val savedId = uiState.savedRecordId
-                                    if (savedId != null) {
-                                        Button(
-                                            onClick = { onOpenSavedReport(savedId) },
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(48.dp)
-                                                .testTag("view_saved_report_button"),
-                                            colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
-                                            shape = RoundedCornerShape(12.dp)
-                                        ) {
-                                            Icon(Icons.Rounded.Visibility, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Full Report")
-                                        }
-                                    } else {
-                                        Button(
-                                            onClick = onSaveToLibrary,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(48.dp)
-                                                .testTag("save_report_button"),
-                                            colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
-                                            shape = RoundedCornerShape(12.dp)
-                                        ) {
-                                            Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Save to Library")
-                                        }
-                                    }
-
-                                    OutlinedButton(
-                                        onClick = onReset,
-                                        modifier = Modifier.height(48.dp),
-                                        border = BorderStroke(1.dp, GraphiteOutline),
-                                        shape = RoundedCornerShape(12.dp)
-                                    ) {
-                                        Text("Clear", color = TextSecondary)
-                                    }
-                                }
-
-                                if (uiState.savedRecordId != null) {
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.CheckCircle,
-                                            contentDescription = null,
-                                            tint = StatusCompatible,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Text(
-                                            text = "Saved locally to Application Library",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = StatusCompatible
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
+          
