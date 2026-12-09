@@ -1,5 +1,7 @@
+
 package com.example.analyzer
 
+import com.example.bridge.NativeRuntimeBridge
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -10,10 +12,10 @@ import java.util.zip.ZipInputStream
 /**
  * Streaming, bounded-memory IPA archive inspector.
  *
- * - Never loads the entire `.ipa` archive into RAM.
- * - Validates ZIP local file signature before processing.
- * - Guards against ZIP path traversal (`..`, leading `/`, backslashes) and entry-flood attacks.
- * - Extracts Info.plist, Mach-O executable headers, signature presence, and safe PNG app icons.
+ * - Does not load the entire IPA archive into RAM.
+ * - Validates ZIP signatures and protects against unsafe paths.
+ * - Reads Info.plist, Mach-O executable information and app icons.
+ * - Runs an additional native Mach-O check for supported ARM64 binaries.
  */
 class StreamingIpaAnalyzer(
     private val iconOutputDir: File,
@@ -21,7 +23,6 @@ class StreamingIpaAnalyzer(
     private val extractIcons: Boolean = true,
     private val maxBinaryReadBytes: Int = 32 * 1024 * 1024
 ) {
-
     companion object {
         private const val MAX_PLIST_BYTES = 4 * 1024 * 1024
         private const val MAX_ICON_BYTES = 4 * 1024 * 1024
@@ -37,13 +38,15 @@ class StreamingIpaAnalyzer(
     ): IpaAnalysisResult {
         val warnings = mutableListOf<String>()
 
-        // Step 1: Validate ZIP magic header using a tiny 4-byte read
         onProgress(IpaAnalysisProgress("Validating ZIP header…", 0, 0.05f))
+
         val headerValid = try {
             openStream()?.use { stream ->
                 val sig = ByteArray(4)
                 val read = stream.read(sig)
-                read == 4 && sig[0] == 0x50.toByte() && sig[1] == 0x4B.toByte() &&
+                read == 4 &&
+                    sig[0] == 0x50.toByte() &&
+                    sig[1] == 0x4B.toByte() &&
                     (sig[2] == 0x03.toByte() || sig[2] == 0x05.toByte())
             } ?: false
         } catch (e: Exception) {
@@ -62,7 +65,6 @@ class StreamingIpaAnalyzer(
             )
         }
 
-        // Step 2: Streaming Pass 1 — scan structure, Info.plist, signature files, and candidate executable/icons
         onProgress(IpaAnalysisProgress("Streaming Payload structure…", 0, 0.2f))
 
         var totalEntries = 0
@@ -80,16 +82,22 @@ class StreamingIpaAnalyzer(
             openStream()?.use { raw ->
                 ZipInputStream(BufferedInputStream(raw, IO_BUFFER_SIZE)).use { zis ->
                     var entry: ZipEntry? = zis.nextEntry
+
                     while (entry != null) {
                         totalEntries++
+
                         if (totalEntries > MAX_ENTRIES) {
-                            warnings.add("Archive entry count exceeded $MAX_ENTRIES; scan truncated safely.")
+                            warnings.add(
+                                "Archive entry count exceeded $MAX_ENTRIES; scan truncated safely."
+                            )
                             break
                         }
 
                         val rawName = entry.name
+
                         if (!isSafeZipEntryPath(rawName)) {
                             traversalBlockedCount++
+
                             if (strictZipValidation) {
                                 return invalidArchiveResult(
                                     fileName,
@@ -97,50 +105,70 @@ class StreamingIpaAnalyzer(
                                     "Security check failed: unsafe ZIP path traversal entry detected ($rawName)."
                                 )
                             }
+
                             zis.closeEntry()
                             entry = zis.nextEntry
                             continue
                         }
 
                         val normalized = rawName.trimStart('/')
+
                         if (normalized.startsWith("Payload/")) {
                             hasPayload = true
                         }
 
-                        // Detect top-level Payload/<AppName>.app/
                         if (appBundleDir == null && normalized.startsWith("Payload/")) {
                             val parts = normalized.split('/')
-                            if (parts.size >= 2 && parts[1].endsWith(".app") && parts[1].length > 4) {
+
+                            if (
+                                parts.size >= 2 &&
+                                parts[1].endsWith(".app") &&
+                                parts[1].length > 4
+                            ) {
                                 appBundleDir = "Payload/${parts[1]}"
                             }
                         }
 
                         val bundlePrefix = appBundleDir?.let { "$it/" }
+
                         if (bundlePrefix != null && normalized.startsWith(bundlePrefix)) {
                             val relative = normalized.removePrefix(bundlePrefix)
+
                             when {
                                 relative == "Info.plist" && !entry.isDirectory -> {
                                     infoPlistBytes = readBounded(zis, MAX_PLIST_BYTES)
                                 }
+
                                 relative == "_CodeSignature/CodeResources" -> {
                                     hasCodeSignatureFolder = true
                                 }
+
                                 relative == "embedded.mobileprovision" -> {
                                     hasProvisioningProfile = true
                                 }
-                                extractIcons && !entry.isDirectory &&
+
+                                extractIcons &&
+                                    !entry.isDirectory &&
                                     !relative.contains('/') &&
                                     relative.endsWith(".png", ignoreCase = true) -> {
                                     pngIconEntries.add(normalized)
                                 }
                             }
 
-                            // If we already parsed Info.plist earlier in stream and know CFBundleExecutable,
-                            // capture it in this very first pass!
-                            val knownExecName = infoPlistBytes?.let { parsePlistQuickExecName(it) }
-                            if (knownExecName != null && relative == knownExecName && !entry.isDirectory) {
+                            val knownExecName = infoPlistBytes?.let {
+                                parsePlistQuickExecName(it)
+                            }
+
+                            if (
+                                knownExecName != null &&
+                                relative == knownExecName &&
+                                !entry.isDirectory
+                            ) {
                                 capturedExecutablePath = normalized
-                                candidateExecutableBytes = readBounded(zis, maxBinaryReadBytes)
+                                candidateExecutableBytes = readBounded(
+                                    zis,
+                                    maxBinaryReadBytes
+                                )
                             }
                         }
 
@@ -149,7 +177,8 @@ class StreamingIpaAnalyzer(
                                 IpaAnalysisProgress(
                                     stage = "Inspecting archive entries ($totalEntries)…",
                                     entriesScanned = totalEntries,
-                                    fraction = 0.25f + (totalEntries.coerceAtMost(2000) / 2000f) * 0.35f
+                                    fraction = 0.25f +
+                                        (totalEntries.coerceAtMost(2000) / 2000f) * 0.35f
                                 )
                             )
                         }
@@ -158,7 +187,11 @@ class StreamingIpaAnalyzer(
                         entry = zis.nextEntry
                     }
                 }
-            } ?: return invalidArchiveResult(fileName, fileSizeBytes, "Archive stream closed unexpectedly.")
+            } ?: return invalidArchiveResult(
+                fileName,
+                fileSizeBytes,
+                "Archive stream closed unexpectedly."
+            )
         } catch (e: Exception) {
             return invalidArchiveResult(
                 fileName,
@@ -168,7 +201,9 @@ class StreamingIpaAnalyzer(
         }
 
         if (traversalBlockedCount > 0) {
-            warnings.add("Skipped $traversalBlockedCount suspicious ZIP entry path(s).")
+            warnings.add(
+                "Skipped $traversalBlockedCount suspicious ZIP entry path(s)."
+            )
         }
 
         if (!hasPayload || appBundleDir == null) {
@@ -195,9 +230,16 @@ class StreamingIpaAnalyzer(
             )
         }
 
-        // Step 3: Parse Info.plist (XML or binary bplist00)
-        onProgress(IpaAnalysisProgress("Parsing Info.plist metadata…", totalEntries, 0.65f))
+        onProgress(
+            IpaAnalysisProgress(
+                "Parsing Info.plist metadata…",
+                totalEntries,
+                0.65f
+            )
+        )
+
         val plistRaw = infoPlistBytes
+
         val metadata = if (plistRaw == null) {
             warnings.add("Info.plist was not found inside $appBundleDir.")
             AppBundleMetadata(parseError = "Missing Info.plist in bundle.")
@@ -205,68 +247,159 @@ class StreamingIpaAnalyzer(
             parsePlistBytes(plistRaw)
         }
 
-        if (metadata.parseError != null) {
-            warnings.add(metadata.parseError)
-        }
+        metadata.parseError?.let { warnings.add(it) }
 
-        // Step 4: Targeted second streaming pass if executable or preferred icon was passed before Info.plist
-        val expectedExecEntry = metadata.executableName?.takeIf { it.isNotBlank() }?.let { "$appBundleDir/$it" }
-        val preferredIconEntry = selectPreferredIconEntry(pngIconEntries, metadata.iconCandidates, appBundleDir)
+        val expectedExecEntry = metadata.executableName
+            ?.takeIf { it.isNotBlank() }
+            ?.let { "$appBundleDir/$it" }
+
+        val preferredIconEntry = selectPreferredIconEntry(
+            pngIconEntries,
+            metadata.iconCandidates,
+            appBundleDir
+        )
 
         var extractedIconPath: String? = null
-        val needsSecondPassForExec = expectedExecEntry != null && capturedExecutablePath == null
-        val needsSecondPassForIcon = extractIcons && preferredIconEntry != null
+
+        val needsSecondPassForExec =
+            expectedExecEntry != null && capturedExecutablePath == null
+
+        val needsSecondPassForIcon =
+            extractIcons && preferredIconEntry != null
 
         if (needsSecondPassForExec || needsSecondPassForIcon) {
-            onProgress(IpaAnalysisProgress("Reading Mach-O binary & icon assets…", totalEntries, 0.78f))
+            onProgress(
+                IpaAnalysisProgress(
+                    "Reading Mach-O binary & icon assets…",
+                    totalEntries,
+                    0.78f
+                )
+            )
+
             try {
                 openStream()?.use { raw ->
-                    ZipInputStream(BufferedInputStream(raw, IO_BUFFER_SIZE)).use { zis ->
+                    ZipInputStream(
+                        BufferedInputStream(raw, IO_BUFFER_SIZE)
+                    ).use { zis ->
                         var entry: ZipEntry? = zis.nextEntry
+
                         while (entry != null) {
                             val name = entry.name.trimStart('/')
-                            if (needsSecondPassForExec && name == expectedExecEntry && !entry.isDirectory) {
+
+                            if (
+                                needsSecondPassForExec &&
+                                name == expectedExecEntry &&
+                                !entry.isDirectory
+                            ) {
                                 capturedExecutablePath = name
-                                candidateExecutableBytes = readBounded(zis, maxBinaryReadBytes)
-                            } else if (needsSecondPassForIcon && name == preferredIconEntry && !entry.isDirectory) {
+                                candidateExecutableBytes = readBounded(
+                                    zis,
+                                    maxBinaryReadBytes
+                                )
+                            } else if (
+                                needsSecondPassForIcon &&
+                                name == preferredIconEntry &&
+                                !entry.isDirectory
+                            ) {
                                 val iconBytes = readBounded(zis, MAX_ICON_BYTES)
-                                extractedIconPath = saveSafeIcon(iconBytes, metadata.bundleIdentifier ?: fileName, warnings)
+
+                                extractedIconPath = saveSafeIcon(
+                                    iconBytes,
+                                    metadata.bundleIdentifier ?: fileName,
+                                    warnings
+                                )
                             }
+
                             zis.closeEntry()
-                            if ((!needsSecondPassForExec || candidateExecutableBytes != null) &&
+
+                            if (
+                                (!needsSecondPassForExec || candidateExecutableBytes != null) &&
                                 (!needsSecondPassForIcon || extractedIconPath != null)
                             ) {
                                 break
                             }
+
                             entry = zis.nextEntry
                         }
                     }
                 }
             } catch (e: Exception) {
-                warnings.add("Secondary binary/icon pass encountered an error: ${e.message}")
+                warnings.add(
+                    "Secondary binary/icon pass encountered an error: ${e.message}"
+                )
             }
         }
 
-        // Step 5: Parse Mach-O headers
-        onProgress(IpaAnalysisProgress("Inspecting Mach-O headers & dylibs…", totalEntries, 0.9f))
+        onProgress(
+            IpaAnalysisProgress(
+                "Inspecting Mach-O headers & dylibs…",
+                totalEntries,
+                0.9f
+            )
+        )
+
         val machOResult = when {
             expectedExecEntry == null -> {
-                warnings.add("CFBundleExecutable key is missing; cannot locate main Mach-O binary.")
+                warnings.add(
+                    "CFBundleExecutable key is missing; cannot locate main Mach-O binary."
+                )
                 null
             }
+
             candidateExecutableBytes == null -> {
-                warnings.add("Declared executable '$expectedExecEntry' was not found in archive.")
+                warnings.add(
+                    "Declared executable '$expectedExecEntry' was not found in archive."
+                )
                 null
             }
+
             else -> MachOParser.inspect(candidateExecutableBytes!!)
         }
 
-        if (machOResult?.parseError != null) {
-            warnings.add(machOResult.parseError)
+        machOResult?.parseError?.let { warnings.add(it) }
+
+        // Additional native validation for a complete, little-endian ARM64 Mach-O image.
+        // Universal/Fat binaries remain handled by the Kotlin parser.
+        val executableForNativeCheck = candidateExecutableBytes
+
+        val arm64Slice = machOResult?.slices?.firstOrNull {
+            it.architectureName == "arm64" || it.architectureName == "arm64e"
+        }
+
+        val isLittleEndian64BitMachO =
+            executableForNativeCheck != null &&
+                executableForNativeCheck.size >= 32 &&
+                executableForNativeCheck[0] == 0xCF.toByte() &&
+                executableForNativeCheck[1] == 0xFA.toByte() &&
+                executableForNativeCheck[2] == 0xED.toByte() &&
+                executableForNativeCheck[3] == 0xFE.toByte()
+
+        if (
+            executableForNativeCheck != null &&
+            executableForNativeCheck.size < maxBinaryReadBytes &&
+            arm64Slice != null &&
+            isLittleEndian64BitMachO
+        ) {
+            val nativeCount = NativeRuntimeBridge.inspectMachOLoadCommands(
+                executableForNativeCheck
+            )
+
+            when {
+                nativeCount == null -> Unit
+
+                nativeCount < 0 -> warnings.add(
+                    "Native Mach-O validation rejected the executable (code $nativeCount)."
+                )
+
+                nativeCount != arm64Slice.loadCommandCount -> warnings.add(
+                    "Native and Kotlin Mach-O inspectors reported different load-command counts."
+                )
+            }
         }
 
         val hasMachOSig = machOResult?.hasCodeSignature == true
         val hasEncrypted = machOResult?.hasEncryptionCryptId == true
+
         val sigSummary = buildSignatureSummary(
             hasFolder = hasCodeSignatureFolder,
             hasProvision = hasProvisioningProfile,
@@ -274,7 +407,13 @@ class StreamingIpaAnalyzer(
             hasEncrypted = hasEncrypted
         )
 
-        onProgress(IpaAnalysisProgress("Finalizing compatibility report…", totalEntries, 1.0f))
+        onProgress(
+            IpaAnalysisProgress(
+                "Finalizing compatibility report…",
+                totalEntries,
+                1.0f
+            )
+        )
 
         return IpaAnalysisResult(
             archiveFileName = fileName,
@@ -301,8 +440,12 @@ class StreamingIpaAnalyzer(
 
     private fun parsePlistBytes(bytes: ByteArray): AppBundleMetadata {
         return when {
-            BinaryPlistParser.isBinaryPlist(bytes) -> BinaryPlistParser.parse(bytes)
-            XmlPlistParser.isXmlPlist(bytes) -> XmlPlistParser.parse(bytes)
+            BinaryPlistParser.isBinaryPlist(bytes) ->
+                BinaryPlistParser.parse(bytes)
+
+            XmlPlistParser.isXmlPlist(bytes) ->
+                XmlPlistParser.parse(bytes)
+
             else -> AppBundleMetadata(
                 plistFormat = PlistFormat.UNKNOWN,
                 parseError = "Unsupported Info.plist encoding (neither XML nor bplist00)."
@@ -311,7 +454,9 @@ class StreamingIpaAnalyzer(
     }
 
     private fun parsePlistQuickExecName(bytes: ByteArray): String? {
-        return runCatching { parsePlistBytes(bytes).executableName }.getOrNull()
+        return runCatching {
+            parsePlistBytes(bytes).executableName
+        }.getOrNull()
     }
 
     private fun selectPreferredIconEntry(
@@ -320,52 +465,80 @@ class StreamingIpaAnalyzer(
         bundleDir: String
     ): String? {
         if (availablePngs.isEmpty()) return null
+
         for (candidate in plistCandidates) {
             val match = availablePngs.firstOrNull { entry ->
                 val base = entry.removePrefix("$bundleDir/")
                 base.startsWith(candidate, ignoreCase = true)
             }
+
             if (match != null) return match
         }
-        return availablePngs.firstOrNull { it.contains("AppIcon", ignoreCase = true) }
-            ?: availablePngs.firstOrNull()
+
+        return availablePngs.firstOrNull {
+            it.contains("AppIcon", ignoreCase = true)
+        } ?: availablePngs.firstOrNull()
     }
 
-    private fun saveSafeIcon(bytes: ByteArray, key: String, warnings: MutableList<String>): String? {
+    private fun saveSafeIcon(
+        bytes: ByteArray,
+        key: String,
+        warnings: MutableList<String>
+    ): String? {
         if (bytes.size < 16) return null
-        val isPng = bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() &&
-            bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte()
+
+        val isPng =
+            bytes[0] == 0x89.toByte() &&
+                bytes[1] == 0x50.toByte() &&
+                bytes[2] == 0x4E.toByte() &&
+                bytes[3] == 0x47.toByte()
+
         if (!isPng) return null
 
-        // Detect Apple's proprietary CgBI pre-multiplied PNG chunk (cannot be decoded directly by Android BitmapFactory)
         if (bytes.size > 16) {
             val chunkTag = String(bytes, 12, 4, Charsets.US_ASCII)
+
             if (chunkTag == "CgBI") {
-                warnings.add("App icon uses Apple CgBI-crushed PNG format; skipped bitmap preview.")
+                warnings.add(
+                    "App icon uses Apple CgBI-crushed PNG format; skipped bitmap preview."
+                )
                 return null
             }
         }
 
         return runCatching {
-            if (!iconOutputDir.exists()) iconOutputDir.mkdirs()
-            val safeName = key.replace(Regex("[^a-zA-Z0-9._-]"), "_") + "_${System.currentTimeMillis()}.png"
+            if (!iconOutputDir.exists()) {
+                iconOutputDir.mkdirs()
+            }
+
+            val safeName =
+                key.replace(Regex("[^a-zA-Z0-9._-]"), "_") +
+                    "_${System.currentTimeMillis()}.png"
+
             val outFile = File(iconOutputDir, safeName)
             outFile.writeBytes(bytes)
             outFile.absolutePath
         }.getOrNull()
     }
 
-    private fun readBounded(zis: ZipInputStream, maxBytes: Int): ByteArray {
+    private fun readBounded(
+        zis: ZipInputStream,
+        maxBytes: Int
+    ): ByteArray {
         val baos = ByteArrayOutputStream()
         val buffer = ByteArray(IO_BUFFER_SIZE)
         var total = 0
+
         while (total < maxBytes) {
             val toRead = minOf(buffer.size, maxBytes - total)
             val count = zis.read(buffer, 0, toRead)
+
             if (count <= 0) break
+
             baos.write(buffer, 0, count)
             total += count
         }
+
         return baos.toByteArray()
     }
 
@@ -376,39 +549,18 @@ class StreamingIpaAnalyzer(
         hasEncrypted: Boolean
     ): String {
         val parts = mutableListOf<String>()
+
         if (hasFolder) parts.add("_CodeSignature present")
         if (hasMachOCmd) parts.add("LC_CODE_SIGNATURE found")
         if (hasProvision) parts.add("embedded.mobileprovision present")
         if (hasEncrypted) parts.add("FairPlay cryptid != 0 (encrypted binary)")
-        return if (parts.isEmpty()) "No code signature metadata detected" else parts.joinToString(" • ")
+
+        return if (parts.isEmpty()) {
+            "No code signature metadata detected"
+        } else {
+            parts.joinToString(" • ")
+        }
     }
 
     private fun invalidArchiveResult(
-        fileName: String,
-        fileSizeBytes: Long,
-        reason: String
-    ): IpaAnalysisResult = IpaAnalysisResult(
-        archiveFileName = fileName,
-        archiveSizeBytes = fileSizeBytes,
-        isValidZip = false,
-        hasPayloadDirectory = false,
-        appBundleDirectory = null,
-        hasInfoPlist = false,
-        metadata = AppBundleMetadata(),
-        machOInfo = null,
-        signature = SignatureMetadata(false, false, false, false, "Unavailable"),
-        extractedIconPath = null,
-        totalEntryCount = 0,
-        warnings = emptyList(),
-        failureReason = reason
-    )
-}
-
-fun isSafeZipEntryPath(entryName: String): Boolean {
-    if (entryName.isBlank()) return false
-    if (entryName.contains('\u0000')) return false
-    if (entryName.startsWith("/") || entryName.startsWith("\\")) return false
-    if (entryName.contains('\\')) return false
-    val segments = entryName.split('/')
-    return segments.none { it == ".." }
-}
+        fi
