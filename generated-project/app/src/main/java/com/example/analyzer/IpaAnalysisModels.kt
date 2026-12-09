@@ -1,3 +1,4 @@
+
 package com.example.analyzer
 
 enum class PlistFormat(val label: String) {
@@ -28,8 +29,11 @@ data class AppBundleMetadata(
 
     val formattedVersion: String?
         get() = when {
-            !shortVersion.isNullOrBlank() && !bundleVersion.isNullOrBlank() && shortVersion != bundleVersion ->
+            !shortVersion.isNullOrBlank() &&
+                !bundleVersion.isNullOrBlank() &&
+                shortVersion != bundleVersion ->
                 "$shortVersion ($bundleVersion)"
+
             !shortVersion.isNullOrBlank() -> shortVersion
             !bundleVersion.isNullOrBlank() -> bundleVersion
             else -> null
@@ -90,5 +94,6 @@ data class IpaAnalysisResult(
     val extractedIconPath: String?,
     val totalEntryCount: Int,
     val warnings: List<String>,
-    val failureReason: String? = null
+    val failureReason: String? = null,
+    val linkingInfo: MachOLinkingInspectionResult? = null
 )
