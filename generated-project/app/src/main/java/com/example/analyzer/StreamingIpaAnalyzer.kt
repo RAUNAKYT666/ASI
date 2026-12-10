@@ -38,16 +38,20 @@ class StreamingIpaAnalyzer(
     ): IpaAnalysisResult {
         val warnings = mutableListOf<String>()
 
-        onProgress(IpaAnalysisProgress("Validating ZIP header…", 0, 0.05f))
+        onProgress(
+            IpaAnalysisProgress("Validating ZIP header…", 0, 0.05f)
+        )
 
         val headerValid = try {
             openStream()?.use { stream ->
                 val sig = ByteArray(4)
                 val read = stream.read(sig)
+
                 read == 4 &&
                     sig[0] == 0x50.toByte() &&
                     sig[1] == 0x4B.toByte() &&
-                    (sig[2] == 0x03.toByte() || sig[2] == 0x05.toByte())
+                    (sig[2] == 0x03.toByte() ||
+                        sig[2] == 0x05.toByte())
             } ?: false
         } catch (e: Exception) {
             return invalidArchiveResult(
@@ -65,7 +69,9 @@ class StreamingIpaAnalyzer(
             )
         }
 
-        onProgress(IpaAnalysisProgress("Streaming Payload structure…", 0, 0.2f))
+        onProgress(
+            IpaAnalysisProgress("Streaming Payload structure…", 0, 0.2f)
+        )
 
         var totalEntries = 0
         var hasPayload = false
@@ -75,12 +81,15 @@ class StreamingIpaAnalyzer(
         var hasProvisioningProfile = false
         var candidateExecutableBytes: ByteArray? = null
         var capturedExecutablePath: String? = null
+
         val pngIconEntries = mutableListOf<String>()
         var traversalBlockedCount = 0
 
         try {
             openStream()?.use { raw ->
-                ZipInputStream(BufferedInputStream(raw, IO_BUFFER_SIZE)).use { zis ->
+                ZipInputStream(
+                    BufferedInputStream(raw, IO_BUFFER_SIZE)
+                ).use { zis ->
                     var entry: ZipEntry? = zis.nextEntry
 
                     while (entry != null) {
@@ -117,11 +126,12 @@ class StreamingIpaAnalyzer(
                             hasPayload = true
                         }
 
-                        if (appBundleDir == null && normalized.startsWith("Payload/")) {
+                        if (appBundleDir == null &&
+                            normalized.startsWith("Payload/")
+                        ) {
                             val parts = normalized.split('/')
 
-                            if (
-                                parts.size >= 2 &&
+                            if (parts.size >= 2 &&
                                 parts[1].endsWith(".app") &&
                                 parts[1].length > 4
                             ) {
@@ -129,14 +139,24 @@ class StreamingIpaAnalyzer(
                             }
                         }
 
-                        val bundlePrefix = appBundleDir?.let { "$it/" }
+                        val bundlePrefix = appBundleDir?.let {
+                            "$it/"
+                        }
 
-                        if (bundlePrefix != null && normalized.startsWith(bundlePrefix)) {
-                            val relative = normalized.removePrefix(bundlePrefix)
+                        if (bundlePrefix != null &&
+                            normalized.startsWith(bundlePrefix)
+                        ) {
+                            val relative = normalized.removePrefix(
+                                bundlePrefix
+                            )
 
                             when {
-                                relative == "Info.plist" && !entry.isDirectory -> {
-                                    infoPlistBytes = readBounded(zis, MAX_PLIST_BYTES)
+                                relative == "Info.plist" &&
+                                    !entry.isDirectory -> {
+                                    infoPlistBytes = readBounded(
+                                        zis,
+                                        MAX_PLIST_BYTES
+                                    )
                                 }
 
                                 relative == "_CodeSignature/CodeResources" -> {
@@ -150,7 +170,10 @@ class StreamingIpaAnalyzer(
                                 extractIcons &&
                                     !entry.isDirectory &&
                                     !relative.contains('/') &&
-                                    relative.endsWith(".png", ignoreCase = true) -> {
+                                    relative.endsWith(
+                                        ".png",
+                                        ignoreCase = true
+                                    ) -> {
                                     pngIconEntries.add(normalized)
                                 }
                             }
@@ -159,8 +182,7 @@ class StreamingIpaAnalyzer(
                                 parsePlistQuickExecName(it)
                             }
 
-                            if (
-                                knownExecName != null &&
+                            if (knownExecName != null &&
                                 relative == knownExecName &&
                                 !entry.isDirectory
                             ) {
@@ -178,7 +200,8 @@ class StreamingIpaAnalyzer(
                                     stage = "Inspecting archive entries ($totalEntries)…",
                                     entriesScanned = totalEntries,
                                     fraction = 0.25f +
-                                        (totalEntries.coerceAtMost(2000) / 2000f) * 0.35f
+                                        (totalEntries.coerceAtMost(2000) /
+                                            2000f) * 0.35f
                                 )
                             )
                         }
@@ -241,13 +264,19 @@ class StreamingIpaAnalyzer(
         val plistRaw = infoPlistBytes
 
         val metadata = if (plistRaw == null) {
-            warnings.add("Info.plist was not found inside $appBundleDir.")
-            AppBundleMetadata(parseError = "Missing Info.plist in bundle.")
+            warnings.add(
+                "Info.plist was not found inside $appBundleDir."
+            )
+            AppBundleMetadata(
+                parseError = "Missing Info.plist in bundle."
+            )
         } else {
             parsePlistBytes(plistRaw)
         }
 
-        metadata.parseError?.let { warnings.add(it) }
+        metadata.parseError?.let {
+            warnings.add(it)
+        }
 
         val expectedExecEntry = metadata.executableName
             ?.takeIf { it.isNotBlank() }
@@ -262,7 +291,8 @@ class StreamingIpaAnalyzer(
         var extractedIconPath: String? = null
 
         val needsSecondPassForExec =
-            expectedExecEntry != null && capturedExecutablePath == null
+            expectedExecEntry != null &&
+                capturedExecutablePath == null
 
         val needsSecondPassForIcon =
             extractIcons && preferredIconEntry != null
@@ -286,8 +316,7 @@ class StreamingIpaAnalyzer(
                         while (entry != null) {
                             val name = entry.name.trimStart('/')
 
-                            if (
-                                needsSecondPassForExec &&
+                            if (needsSecondPassForExec &&
                                 name == expectedExecEntry &&
                                 !entry.isDirectory
                             ) {
@@ -301,7 +330,10 @@ class StreamingIpaAnalyzer(
                                 name == preferredIconEntry &&
                                 !entry.isDirectory
                             ) {
-                                val iconBytes = readBounded(zis, MAX_ICON_BYTES)
+                                val iconBytes = readBounded(
+                                    zis,
+                                    MAX_ICON_BYTES
+                                )
 
                                 extractedIconPath = saveSafeIcon(
                                     iconBytes,
@@ -313,8 +345,10 @@ class StreamingIpaAnalyzer(
                             zis.closeEntry()
 
                             if (
-                                (!needsSecondPassForExec || candidateExecutableBytes != null) &&
-                                (!needsSecondPassForIcon || extractedIconPath != null)
+                                (!needsSecondPassForExec ||
+                                    candidateExecutableBytes != null) &&
+                                (!needsSecondPassForIcon ||
+                                    extractedIconPath != null)
                             ) {
                                 break
                             }
@@ -353,17 +387,23 @@ class StreamingIpaAnalyzer(
                 null
             }
 
-            else -> MachOParser.inspect(candidateExecutableBytes!!)
+            else -> MachOParser.inspect(
+                candidateExecutableBytes!!
+            )
         }
 
-        machOResult?.parseError?.let { warnings.add(it) }
+        machOResult?.parseError?.let {
+            warnings.add(it)
+        }
 
-        // Additional native validation for a complete, little-endian ARM64 Mach-O image.
+        // Additional native validation for a complete,
+        // little-endian ARM64 Mach-O image.
         // Universal/Fat binaries remain handled by the Kotlin parser.
         val executableForNativeCheck = candidateExecutableBytes
 
         val arm64Slice = machOResult?.slices?.firstOrNull {
-            it.architectureName == "arm64" || it.architectureName == "arm64e"
+            it.architectureName == "arm64" ||
+                it.architectureName == "arm64e"
         }
 
         val isLittleEndian64BitMachO =
@@ -374,15 +414,15 @@ class StreamingIpaAnalyzer(
                 executableForNativeCheck[2] == 0xED.toByte() &&
                 executableForNativeCheck[3] == 0xFE.toByte()
 
-        if (
-            executableForNativeCheck != null &&
+        if (executableForNativeCheck != null &&
             executableForNativeCheck.size < maxBinaryReadBytes &&
             arm64Slice != null &&
             isLittleEndian64BitMachO
         ) {
-            val nativeCount = NativeRuntimeBridge.inspectMachOLoadCommands(
-                executableForNativeCheck
-            )
+            val nativeCount =
+                NativeRuntimeBridge.inspectMachOLoadCommands(
+                    executableForNativeCheck
+                )
 
             when {
                 nativeCount == null -> Unit
@@ -438,7 +478,29 @@ class StreamingIpaAnalyzer(
         )
     }
 
-    private fun parsePlistBytes(bytes: ByteArray): AppBundleMetadata {
+    private fun isSafeZipEntryPath(name: String): Boolean {
+        if (name.isBlank() || '\u0000' in name) {
+            return false
+        }
+
+        val normalized = name.replace('\\', '/')
+
+        if (normalized.startsWith("/") ||
+            Regex("^[A-Za-z]:").containsMatchIn(normalized)
+        ) {
+            return false
+        }
+
+        val parts = normalized.split('/')
+
+        return parts.none {
+            it == ".." || it == "."
+        }
+    }
+
+    private fun parsePlistBytes(
+        bytes: ByteArray
+    ): AppBundleMetadata {
         return when {
             BinaryPlistParser.isBinaryPlist(bytes) ->
                 BinaryPlistParser.parse(bytes)
@@ -453,7 +515,9 @@ class StreamingIpaAnalyzer(
         }
     }
 
-    private fun parsePlistQuickExecName(bytes: ByteArray): String? {
+    private fun parsePlistQuickExecName(
+        bytes: ByteArray
+    ): String? {
         return runCatching {
             parsePlistBytes(bytes).executableName
         }.getOrNull()
@@ -496,7 +560,12 @@ class StreamingIpaAnalyzer(
         if (!isPng) return null
 
         if (bytes.size > 16) {
-            val chunkTag = String(bytes, 12, 4, Charsets.US_ASCII)
+            val chunkTag = String(
+                bytes,
+                12,
+                4,
+                Charsets.US_ASCII
+            )
 
             if (chunkTag == "CgBI") {
                 warnings.add(
@@ -511,7 +580,7 @@ class StreamingIpaAnalyzer(
                 iconOutputDir.mkdirs()
             }
 
-            val safeName =
+                        val safeName =
                 key.replace(Regex("[^a-zA-Z0-9._-]"), "_") +
                     "_${System.currentTimeMillis()}.png"
 
@@ -530,9 +599,12 @@ class StreamingIpaAnalyzer(
         var total = 0
 
         while (total < maxBytes) {
-            val toRead = minOf(buffer.size, maxBytes - total)
-            val count = zis.read(buffer, 0, toRead)
+            val toRead = minOf(
+                buffer.size,
+                maxBytes - total
+            )
 
+            val count = zis.read(buffer, 0, toRead)
             if (count <= 0) break
 
             baos.write(buffer, 0, count)
@@ -553,7 +625,9 @@ class StreamingIpaAnalyzer(
         if (hasFolder) parts.add("_CodeSignature present")
         if (hasMachOCmd) parts.add("LC_CODE_SIGNATURE found")
         if (hasProvision) parts.add("embedded.mobileprovision present")
-        if (hasEncrypted) parts.add("FairPlay cryptid != 0 (encrypted binary)")
+        if (hasEncrypted) {
+            parts.add("FairPlay cryptid != 0 (encrypted binary)")
+        }
 
         return if (parts.isEmpty()) {
             "No code signature metadata detected"
@@ -562,7 +636,7 @@ class StreamingIpaAnalyzer(
         }
     }
 
-        private fun invalidArchiveResult(
+    private fun invalidArchiveResult(
         fileName: String,
         fileSizeBytes: Long,
         reason: String
@@ -574,9 +648,7 @@ class StreamingIpaAnalyzer(
             hasPayloadDirectory = false,
             appBundleDirectory = null,
             hasInfoPlist = false,
-            metadata = AppBundleMetadata(
-                parseError = reason
-            ),
+            metadata = AppBundleMetadata(parseError = reason),
             machOInfo = null,
             signature = SignatureMetadata(
                 hasCodeSignatureFolder = false,
@@ -592,3 +664,4 @@ class StreamingIpaAnalyzer(
         )
     }
 }
+          
