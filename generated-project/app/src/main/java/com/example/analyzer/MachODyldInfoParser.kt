@@ -33,7 +33,6 @@ object MachODyldInfoParser {
     private const val MAX_COMMANDS = 4096
 
     fun inspect(binary: ByteArray): MachODyldInfoResult {
-
         if (binary.size < HEADER_SIZE) {
             return failure("Binary is too small.")
         }
@@ -41,7 +40,7 @@ object MachODyldInfoParser {
         val buffer = ByteBuffer.wrap(binary)
             .order(ByteOrder.LITTLE_ENDIAN)
 
-        if (buffer.getInt(0) != MH_MAGIC_64) {
+        if (buffer.getInt(0).toLong() != MH_MAGIC_64) {
             return failure("Expected a little-endian 64-bit Mach-O image.")
         }
 
@@ -68,7 +67,6 @@ object MachODyldInfoParser {
         val ranges = mutableListOf<MachODyldDataRange>()
 
         repeat(commandCount) {
-
             if (cursor > commandsEnd - 8) {
                 return failure("Truncated load-command header.")
             }
@@ -83,9 +81,7 @@ object MachODyldInfoParser {
             }
 
             when (command) {
-
                 LC_DYLD_INFO, LC_DYLD_INFO_ONLY -> {
-
                     if (commandSize < DYLD_INFO_COMMAND_SIZE) {
                         return failure("Truncated dyld info command.")
                     }
@@ -105,7 +101,6 @@ object MachODyldInfoParser {
                     )
 
                     for (index in names.indices) {
-
                         val offset = buffer.getInt(
                             cursor + 8 + index * 8
                         )
@@ -139,7 +134,6 @@ object MachODyldInfoParser {
 
                 LC_DYLD_CHAINED_FIXUPS,
                 LC_DYLD_EXPORTS_TRIE -> {
-
                     if (commandSize < LINKEDIT_DATA_COMMAND_SIZE) {
                         return failure("Truncated linkedit data command.")
                     }
@@ -215,7 +209,6 @@ object MachODyldInfoParser {
         size: Int,
         name: String
     ): String? {
-
         if (offset < 0 || size < 0) {
             return "Invalid $name data range."
         }
