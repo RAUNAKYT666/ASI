@@ -1,4 +1,3 @@
-
 package com.example.analyzer
 
 import java.nio.ByteBuffer
@@ -49,17 +48,13 @@ object MachOLoadPlan {
         val buffer = ByteBuffer.wrap(binary)
             .order(ByteOrder.LITTLE_ENDIAN)
 
-        val magic = buffer.getInt(0)
-
-        if (magic.toLong() != MH_MAGIC_64) {
+        if (buffer.getInt(0) != MH_MAGIC_64) {
             return failure(
                 "Only little-endian 64-bit Mach-O images are supported."
             )
         }
 
-        val cpuType = buffer.getInt(4)
-
-        if (cpuType != CPU_TYPE_ARM64) {
+        if (buffer.getInt(4) != CPU_TYPE_ARM64) {
             return failure(
                 "This loading-plan milestone currently requires ARM64."
             )
@@ -82,7 +77,11 @@ object MachOLoadPlan {
         val commandsEnd = HEADER_SIZE + commandBytes
         var cursor = HEADER_SIZE
 
+        // IMPORTANT:
+        // Keep segments in their original LC_SEGMENT_64 order.
+        // Dyld rebase and bind instructions use these original indices.
         val segments = mutableListOf<MachOSegmentPlan>()
+
         var totalVirtualBytes = 0L
 
         repeat(commandCount) {
@@ -222,13 +221,15 @@ object MachOLoadPlan {
             return failure("No LC_SEGMENT_64 commands were found.")
         }
 
-        val sortedSegments = segments.sortedBy {
+        // Sort a separate copy only for address-overlap validation.
+        // Never change the original segment-index order.
+        val addressSortedSegments = segments.sortedBy {
             it.virtualAddress
         }
 
-        for (i in 1 until sortedSegments.size) {
-            val previous = sortedSegments[i - 1]
-            val current = sortedSegments[i]
+        for (i in 1 until addressSortedSegments.size) {
+            val previous = addressSortedSegments[i - 1]
+            val current = addressSortedSegments[i]
 
             val previousEnd =
                 previous.virtualAddress + previous.virtualSize
@@ -243,7 +244,7 @@ object MachOLoadPlan {
             }
         }
 
-        val nonEmptySegments = sortedSegments.filter {
+        val nonEmptySegments = addressSortedSegments.filter {
             it.virtualSize > 0
         }
 
@@ -264,7 +265,8 @@ object MachOLoadPlan {
                 8 -> "MH_BUNDLE"
                 else -> "UNKNOWN ($fileType)"
             },
-            segments = sortedSegments,
+            // Original load-command order is intentionally preserved.
+            segments = segments.toList(),
             totalVirtualBytes = totalVirtualBytes,
             lowestVirtualAddress = lowestAddress,
             highestVirtualAddress = highestAddress
@@ -284,3 +286,4 @@ object MachOLoadPlan {
         )
     }
 }
+
