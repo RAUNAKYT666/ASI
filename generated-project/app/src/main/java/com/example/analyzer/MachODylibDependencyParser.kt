@@ -42,7 +42,7 @@ object MachODylibDependencyParser {
         val buffer = ByteBuffer.wrap(binary)
             .order(ByteOrder.LITTLE_ENDIAN)
 
-        if (buffer.getInt(0) != MH_MAGIC_64) {
+        if (buffer.getInt(0).toLong() != MH_MAGIC_64) {
             return failure("Unsupported Mach-O header.")
         }
 
@@ -110,6 +110,7 @@ object MachODylibDependencyParser {
 
                 val nameStart = cursor + nameOffset
                 val nameEnd = cursor + commandSize
+
                 val name = readCString(
                     binary,
                     nameStart,
@@ -124,6 +125,7 @@ object MachODylibDependencyParser {
                     if (installName != null) {
                         return failure("Duplicate install-name command.")
                     }
+
                     installName = name
                 } else {
                     dependencies.add(
