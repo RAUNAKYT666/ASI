@@ -1,3 +1,4 @@
+
 package com.example.analyzer
 
 import java.nio.ByteBuffer
@@ -37,25 +38,31 @@ object MachOLoadPlan {
 
     private const val MAX_LOAD_COMMANDS = 4096
     private const val MAX_SEGMENTS = 256
-    private const val MAX_TOTAL_VIRTUAL_BYTES = 1024L * 1024L * 1024L
+    private const val MAX_TOTAL_VIRTUAL_BYTES =
+        1024L * 1024L * 1024L
 
     fun inspect(binary: ByteArray): MachOLoadPlanResult {
         if (binary.size < HEADER_SIZE) {
             return failure("Binary is too small for a 64-bit Mach-O header.")
         }
 
-        val buffer = ByteBuffer.wrap(binary).order(ByteOrder.LITTLE_ENDIAN)
+        val buffer = ByteBuffer.wrap(binary)
+            .order(ByteOrder.LITTLE_ENDIAN)
 
         val magic = buffer.getInt(0)
 
-        if (magic != MH_MAGIC_64) {
-            return failure("Only little-endian 64-bit Mach-O images are supported.")
+        if (magic.toLong() != MH_MAGIC_64) {
+            return failure(
+                "Only little-endian 64-bit Mach-O images are supported."
+            )
         }
 
         val cpuType = buffer.getInt(4)
 
         if (cpuType != CPU_TYPE_ARM64) {
-            return failure("This loading-plan milestone currently requires ARM64.")
+            return failure(
+                "This loading-plan milestone currently requires ARM64."
+            )
         }
 
         val fileType = buffer.getInt(12)
@@ -66,7 +73,9 @@ object MachOLoadPlan {
             return failure("Invalid Mach-O load-command count.")
         }
 
-        if (commandBytes < 0 || commandBytes > binary.size - HEADER_SIZE) {
+        if (commandBytes < 0 ||
+            commandBytes > binary.size - HEADER_SIZE
+        ) {
             return failure("Load-command area exceeds the available binary.")
         }
 
@@ -84,8 +93,7 @@ object MachOLoadPlan {
             val command = buffer.getInt(cursor)
             val commandSize = buffer.getInt(cursor + 4)
 
-            if (
-                commandSize < 8 ||
+            if (commandSize < 8 ||
                 commandSize > commandsEnd - cursor
             ) {
                 return failure("Invalid load-command size.")
@@ -107,7 +115,9 @@ object MachOLoadPlan {
                     sectionCount.toLong() * SECTION_64_SIZE
 
                 if (expectedSize != commandSize.toLong()) {
-                    return failure("Segment section table has an invalid size.")
+                    return failure(
+                        "Segment section table has an invalid size."
+                    )
                 }
 
                 if (segments.size >= MAX_SEGMENTS) {
@@ -133,43 +143,54 @@ object MachOLoadPlan {
                 val maxProtection = buffer.getInt(cursor + 56)
                 val initialProtection = buffer.getInt(cursor + 60)
 
-                if (
-                    vmAddress < 0 ||
+                if (vmAddress < 0 ||
                     vmSize < 0 ||
                     fileOffset < 0 ||
                     fileSize < 0
                 ) {
-                    return failure("Segment contains an unsupported address or size.")
+                    return failure(
+                        "Segment contains an unsupported address or size."
+                    )
                 }
 
                 if (vmSize < fileSize) {
-                    return failure("Segment virtual size is smaller than its file size.")
+                    return failure(
+                        "Segment virtual size is smaller than its file size."
+                    )
                 }
 
-                if (
-                    fileOffset > binary.size.toLong() ||
+                if (fileOffset > binary.size.toLong() ||
                     fileSize > binary.size.toLong() - fileOffset
                 ) {
-                    return failure("Segment file range exceeds the binary.")
+                    return failure(
+                        "Segment file range exceeds the binary."
+                    )
                 }
 
                 if (vmAddress > Long.MAX_VALUE - vmSize) {
                     return failure("Segment virtual address overflows.")
                 }
 
-                if (
-                    maxProtection and 7 != maxProtection ||
+                if (maxProtection and 7 != maxProtection ||
                     initialProtection and 7 != initialProtection
                 ) {
-                    return failure("Segment contains unsupported memory permissions.")
+                    return failure(
+                        "Segment contains unsupported memory permissions."
+                    )
                 }
 
                 if ((initialProtection and maxProtection) != initialProtection) {
-                    return failure("Initial permissions exceed maximum permissions.")
+                    return failure(
+                        "Initial permissions exceed maximum permissions."
+                    )
                 }
 
-                if (totalVirtualBytes > MAX_TOTAL_VIRTUAL_BYTES - vmSize) {
-                    return failure("Total virtual segment size exceeds the safety limit.")
+                if (totalVirtualBytes >
+                    MAX_TOTAL_VIRTUAL_BYTES - vmSize
+                ) {
+                    return failure(
+                        "Total virtual segment size exceeds the safety limit."
+                    )
                 }
 
                 totalVirtualBytes += vmSize
@@ -192,14 +213,18 @@ object MachOLoadPlan {
         }
 
         if (cursor != commandsEnd) {
-            return failure("Load commands do not match the declared command area.")
+            return failure(
+                "Load commands do not match the declared command area."
+            )
         }
 
         if (segments.isEmpty()) {
             return failure("No LC_SEGMENT_64 commands were found.")
         }
 
-        val sortedSegments = segments.sortedBy { it.virtualAddress }
+        val sortedSegments = segments.sortedBy {
+            it.virtualAddress
+        }
 
         for (i in 1 until sortedSegments.size) {
             val previous = sortedSegments[i - 1]
@@ -208,12 +233,13 @@ object MachOLoadPlan {
             val previousEnd =
                 previous.virtualAddress + previous.virtualSize
 
-            if (
-                previous.virtualSize > 0 &&
+            if (previous.virtualSize > 0 &&
                 current.virtualSize > 0 &&
                 current.virtualAddress < previousEnd
             ) {
-                return failure("Overlapping virtual-memory segments detected.")
+                return failure(
+                    "Overlapping virtual-memory segments detected."
+                )
             }
         }
 
